@@ -1,11 +1,13 @@
 """Step 1 check: upload one strength workout to Garmin Connect.
 
     python scripts/push_test_workout.py --dry-run          # just print the JSON
-    python scripts/push_test_workout.py                    # upload it
-    python scripts/push_test_workout.py --date 2026-12-06  # upload and put it on your calendar
+    python scripts/push_test_workout.py                    # upload it and send it to your watch
+    python scripts/push_test_workout.py --date 2026-12-06  # ...and put it on your calendar
+    python scripts/push_test_workout.py --send-only 12345  # send an already uploaded workout
 
-After uploading, sync your watch in the Garmin Connect app. A scheduled
-workout shows up under Training > Workouts (or on that day's calendar).
+"Send to watch" is the same as pressing "Send to Device" in Garmin Connect: it
+goes to the watch that synced most recently. Sync the watch (or wait for it
+to sync over Bluetooth) and the workout appears under Training > Workouts.
 """
 
 import argparse
@@ -29,7 +31,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="print the workout JSON and stop")
     parser.add_argument("--date", help="also schedule it on this date (YYYY-MM-DD)")
+    parser.add_argument("--no-send", action="store_true", help="upload only, don't send to the watch")
+    parser.add_argument("--send-only", metavar="WORKOUT_ID", help="send an existing workout to the watch and stop")
     args = parser.parse_args()
+
+    if args.send_only:
+        from garmin_connector.auth import connect
+
+        send_to_watch(connect(), args.send_only)
+        return
 
     workout = build_workout(TEST_WORKOUT)
     if args.dry_run:
@@ -46,7 +56,15 @@ def main() -> None:
     if args.date:
         api.schedule_workout(workout_id, args.date)
         print(f"Scheduled for {args.date}.")
-    print("Now sync your watch in the Garmin Connect app to get it on the watch.")
+    if not args.no_send:
+        send_to_watch(api, workout_id)
+
+
+def send_to_watch(api, workout_id) -> None:
+    device = api.get_device_last_used()
+    api.push_workout_to_device(workout_id, device["userDeviceId"])
+    name = device.get("lastUsedDeviceName") or device.get("deviceName") or "your watch"
+    print(f"Sent to {name}. Sync the watch in the Garmin Connect app if it doesn't show up within a minute.")
 
 
 if __name__ == "__main__":

@@ -27,12 +27,19 @@ python scripts/push_test_workout.py --dry-run
 # 2. Sign in once (asks for email, password, and a 2-step code if you use one)
 python scripts/login.py
 
-# 3. Upload the test workout, and optionally put it on your calendar
+# 3. Upload the test workout, send it to your watch, and optionally put it on your calendar
 python scripts/push_test_workout.py --date 2026-12-06
+
+# Already uploaded one? Send it to the watch by its ID (the number in its Garmin Connect URL)
+python scripts/push_test_workout.py --send-only 12345
 ```
 
-Then open the Garmin Connect app and sync your watch. The workout appears
-under Training > Workouts, and on the calendar day if you used `--date`.
+Sending goes to the watch that synced most recently, same as "Send to Device"
+in Garmin Connect. Sync the watch and the workout appears under
+Training > Workouts.
+
+On Windows PowerShell, run the commands one per line and activate the venv
+with `.venv\Scripts\Activate.ps1`.
 
 Your sign-in tokens are saved in `~/.garminconnect` (outside the repo). Your
 password is not stored.
