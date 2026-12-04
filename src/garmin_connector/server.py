@@ -1,4 +1,4 @@
-"""The Claude connector: an MCP server with tools for Garmin strength workouts.
+"""The Claude connector: an MCP server with tools for Garmin strength and running workouts.
 
 Run locally for Claude Desktop (stdio):      garmin-connector
 Run as a web server for a hosted connector:  garmin-connector --http --port 8000
@@ -15,9 +15,9 @@ import os
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 import anyio
 
@@ -26,6 +26,7 @@ from garmin_connector.remote_store import UpstashStore
 from garmin_connector.web import build_signin_app
 from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
 from garmin_connector import history
+from garmin_connector.running import build_running_workout
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -33,9 +34,9 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 INSTRUCTIONS = """\
-Create Garmin strength workouts and send them to the user's watch.
+Create Garmin strength and running workouts and send them to the user's watch.
 
-Workflow:
+Strength workflow:
 1. Pick exercises, then call find_exercises to get Garmin's exact names. Only
    names from Garmin's catalog work; the watch shows them with animations.
 2. Call create_strength_workout. By default it is sent to the watch right away.
@@ -55,9 +56,19 @@ or `seconds` (for holds and carries). Options:
 Progression: before planning weights, call exercise_history to see what the
 user actually lifted recently (sets, reps, weights, estimated 1RM), then pick
 weights from that instead of guessing. list_strength_activities and
-get_strength_activity show past sessions."""
+get_strength_activity show past sessions.
 
-mcp = MCPServer("Garmin Strength", instructions=INSTRUCTIONS)
+Running: call create_running_workout (or create_running_plan for several
+dated runs). A run is a list of `steps`, plus optional `warmup` / `cooldown`.
+Each step ends after `minutes`/`seconds`, `km`/`meters`, or (none given) the
+lap button, and has at most one target: `pace` ("4:30" or "4:25-4:35", per km
+unless pace_unit is "mi"), `hr_zone` (1-5, the user's Garmin zones) or
+`hr_bpm` ("150-160"). `type` is run (default), recover, rest or other. For
+intervals use an item with `repeat` and its own `steps`, e.g. 6 x (800 m at
+3:50-4:00, 90 s recover). Don't guess paces: ask the user for a recent race
+time or easy pace if you don't know it, or use heart-rate zones."""
+
+mcp = MCPServer("Garmin Workouts", instructions=INSTRUCTIONS)
 
 clients = GarminClients()
 
@@ -132,6 +143,54 @@ class Workout(BaseModel):
     cooldown: Phase | None = None
 
 
+class RunStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")  # so a repeat is never read as a plain step
+
+    type: Annotated[Literal["run", "recover", "rest", "other"], Field(description="run = work/steady running, recover = easy jog between reps, rest = standing rest")] = "run"
+    minutes: Annotated[float | None, Field(gt=0, le=600, description="Ends after this many minutes")] = None
+    seconds: Annotated[float | None, Field(gt=0, le=36000, description="Ends after this many seconds")] = None
+    km: Annotated[float | None, Field(gt=0, le=100, description="Ends after this distance in km")] = None
+    meters: Annotated[float | None, Field(gt=0, le=100000, description="Ends after this distance in meters, e.g. 400")] = None
+    pace: Annotated[str | None, Field(description="Pace target, min:sec per km (or per mile with pace_unit 'mi'): '4:30' or '4:25-4:35'")] = None
+    hr_zone: Annotated[int | None, Field(ge=1, le=5, description="Heart-rate zone target (user's Garmin zones)")] = None
+    hr_bpm: Annotated[str | None, Field(description="Heart-rate target in bpm: '150-160', or '155' for a band around it")] = None
+    note: Annotated[str | None, Field(description="Short cue shown on the watch")] = None
+
+
+class RunRepeat(BaseModel):
+    """Repeat a set of steps, e.g. intervals."""
+
+    repeat: Annotated[int, Field(ge=1, le=99, description="How many times")]
+    steps: Annotated[list[RunStep], Field(min_length=1, max_length=20, description="Steps in each repetition, e.g. a fast rep then a recovery")]
+    skip_last_rest: Annotated[bool, Field(description="Leave out the recovery/rest after the final repetition")] = False
+
+
+class RunPhase(BaseModel):
+    """Warm-up or cool-down. Leave out time and distance to end it with the lap button."""
+
+    minutes: Annotated[float | None, Field(gt=0, le=120)] = None
+    seconds: Annotated[float | None, Field(gt=0, le=7200)] = None
+    km: Annotated[float | None, Field(gt=0, le=30)] = None
+    meters: Annotated[float | None, Field(gt=0, le=30000)] = None
+    pace: str | None = None
+    hr_zone: Annotated[int | None, Field(ge=1, le=5)] = None
+    hr_bpm: str | None = None
+    note: str | None = None
+
+
+PaceUnit = Annotated[Literal["km", "mi"], Field(description="Paces are per km or per mile")]
+
+
+class Run(BaseModel):
+    name: str
+    date: Annotated[str, Field(description="Day to schedule it, YYYY-MM-DD")]
+    steps: list[RunStep | RunRepeat]
+    description: str | None = None
+    warmup: RunPhase | None = None
+    cooldown: RunPhase | None = None
+    pace_unit: PaceUnit = "km"
+
+
 def _send_to_watch(api, workout_id: int) -> str:
     device = api.get_device_last_used()
     api.push_workout_to_device(workout_id, device["userDeviceId"])
@@ -168,7 +227,8 @@ def _spec(name, exercises, description, warmup, cooldown) -> dict[str, Any]:
 
 
 def _upload(api, workout) -> dict[str, Any]:
-    workout_id = api.upload_strength_workout(workout)["workoutId"]
+    upload = api.upload_running_workout if workout.sportType.get("sportTypeKey") == "running" else api.upload_strength_workout
+    workout_id = upload(workout)["workoutId"]
     return {
         "name": workout.workoutName,
         "workout_id": workout_id,
@@ -197,7 +257,10 @@ def create_strength_workout(
     goes through its exercises back to back, then rests, for each round.
     """
     workout = _build(_spec(name, exercises, description, warmup, cooldown))
-    api = garmin(ctx)
+    return _create_one(garmin(ctx), workout, date, send_to_watch)
+
+
+def _create_one(api, workout, date: str | None, send_to_watch: bool) -> dict[str, Any]:
     out = _upload(api, workout)
     out.pop("name")
     workout_id = out["workout_id"]
@@ -222,15 +285,18 @@ def create_strength_plan(
     required `date`. All workouts are checked before anything is uploaded,
     and each is put on the Garmin calendar (and by default sent to the watch).
     """
-    built = [(w, _build(_spec(w.name, w.exercises, w.description, w.warmup, w.cooldown))) for w in workouts]
-    api = garmin(ctx)
+    built = [(w.date, _build(_spec(w.name, w.exercises, w.description, w.warmup, w.cooldown))) for w in workouts]
+    return _create_many(garmin(ctx), built, send_to_watch)
+
+
+def _create_many(api, built: list[tuple[str, Any]], send_to_watch: bool) -> dict[str, Any]:
     created = []
     try:
-        for w, workout in built:
+        for date, workout in built:
             item = _upload(api, workout)
             created.append(item)
-            api.schedule_workout(item["workout_id"], w.date)
-            item["scheduled_for"] = w.date
+            api.schedule_workout(item["workout_id"], date)
+            item["scheduled_for"] = date
     except Exception as err:  # noqa: BLE001
         done = ", ".join(f"{c['name']} ({c['workout_id']})" for c in created) or "none"
         raise ToolError(f"Garmin error after creating {len(created)} of {len(built)} workouts (created: {done}): {type(err).__name__}: {err}") from err
@@ -239,6 +305,67 @@ def create_strength_plan(
         for item in created:
             out["sent_to"] = _send_to_watch(api, item["workout_id"])
     return out
+
+
+def _run_spec(name, steps, description, warmup, cooldown, pace_unit) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "pace_unit": pace_unit,
+        "steps": [s.model_dump(exclude_none=True) for s in steps],
+        "warmup": warmup.model_dump(exclude_none=True) or True if warmup else None,
+        "cooldown": cooldown.model_dump(exclude_none=True) or True if cooldown else None,
+    }
+
+
+def _build_run(spec: dict[str, Any]):
+    try:
+        return build_running_workout(spec)
+    except ValueError as err:
+        raise ToolError(f"{spec.get('name')}: {err}") from err
+
+
+@mcp.tool()
+@garmin_errors
+def create_running_workout(
+    name: str,
+    steps: Annotated[list[RunStep | RunRepeat], Field(description="Steps and repeats, in order")],
+    description: str | None = None,
+    warmup: Annotated[RunPhase | None, Field(description="Optional warm-up at the start, e.g. {'minutes': 15, 'hr_zone': 2}")] = None,
+    cooldown: Annotated[RunPhase | None, Field(description="Optional cool-down at the end")] = None,
+    pace_unit: PaceUnit = "km",
+    date: Annotated[str | None, Field(description="Also schedule on this date, YYYY-MM-DD")] = None,
+    send_to_watch: bool = True,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Create a running workout in Garmin Connect, and by default send it to the watch.
+
+    Easy run: one step, e.g. {"minutes": 40, "hr_zone": 2}. Tempo: warm-up,
+    {"km": 5, "pace": "4:40-4:50"}, cool-down. Intervals: a repeat item, e.g.
+    {"repeat": 6, "steps": [{"meters": 800, "pace": "3:50-4:00"},
+    {"type": "recover", "seconds": 90}]}. Each step ends after a time, a
+    distance, or the lap button, with at most one target (pace, hr_zone or
+    hr_bpm).
+    """
+    workout = _build_run(_run_spec(name, steps, description, warmup, cooldown, pace_unit))
+    return _create_one(garmin(ctx), workout, date, send_to_watch)
+
+
+@mcp.tool()
+@garmin_errors
+def create_running_plan(
+    runs: Annotated[list[Run], Field(min_length=1, max_length=14, description="One entry per running day")],
+    send_to_watch: bool = True,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Create several running workouts at once, e.g. a week of runs, each on its own date.
+
+    Each run takes the same fields as create_running_workout plus a required
+    `date`. All runs are checked before anything is uploaded, and each is put
+    on the Garmin calendar (and by default sent to the watch).
+    """
+    built = [(r.date, _build_run(_run_spec(r.name, r.steps, r.description, r.warmup, r.cooldown, r.pace_unit))) for r in runs]
+    return _create_many(garmin(ctx), built, send_to_watch)
 
 
 @mcp.tool()
@@ -425,7 +552,7 @@ def build_http_app(users, public: bool, store=None, signup_code: str | None = No
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Garmin strength workouts connector for Claude")
+    parser = argparse.ArgumentParser(description="Garmin strength and running workouts connector for Claude")
     parser.add_argument("--http", action="store_true", help="serve over HTTP instead of stdio")
     parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
