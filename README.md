@@ -1,6 +1,6 @@
 # garmin-connector
 
-Let Claude create Garmin **strength workouts** and send them to your watch.
+Let Claude create Garmin **strength and running workouts** and send them to your watch.
 
 Status: **step 3**. The connector works locally with Claude Desktop, and can be
 hosted for free on Render so it works from any Claude chat, including your
@@ -13,6 +13,8 @@ phone, for several people (each with their own Garmin account).
 | `find_exercises` | Search Garmin's ~1,500 strength exercises for exact names |
 | `create_strength_workout` | Build a workout (supersets, circuits, pyramids, warm-up and cool-down), upload it, send it to your watch, optionally schedule it |
 | `create_strength_plan` | Create several dated workouts at once, e.g. a whole week, and put them on your calendar |
+| `create_running_workout` | Build a run (easy, tempo, intervals with repeats) with time, distance or lap-button steps and pace or heart-rate targets, send it to your watch, optionally schedule it |
+| `create_running_plan` | Create several dated runs at once, e.g. a week of running |
 | `list_workouts` | Show your newest Garmin workouts |
 | `send_workout_to_watch` | Send an existing workout to the watch |
 | `schedule_workout` | Put a workout on your Garmin calendar |
@@ -22,7 +24,7 @@ phone, for several people (each with their own Garmin account).
 | `get_strength_activity` | Set-by-set reps and weights for one session |
 | `exercise_history` | Per exercise: what you lifted each session, heaviest weight, estimated 1RM and its trend, so Claude can pick next weights |
 
-Ask things like "look at my last month of bench press and build Monday's push day with a small weight increase".
+Ask things like "look at my last month of bench press and build Monday's push day with a small weight increase", or "put 6 x 800 m at 3:50-4:00 per km with 90 s jog recoveries on my watch for Tuesday, with a 15 minute warm-up".
 
 ## Use it in Claude Desktop (local test)
 

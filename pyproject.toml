@@ -1,7 +1,7 @@
 [project]
 name = "garmin-connector"
 version = "0.1.0"
-description = "Let Claude create Garmin strength workouts and send them to your watch"
+description = "Let Claude create Garmin strength and running workouts and send them to your watch"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

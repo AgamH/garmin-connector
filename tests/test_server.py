@@ -18,6 +18,10 @@ class FakeGarmin:
         self.uploaded.append(workout.to_dict())
         return {"workoutId": 111}
 
+    def upload_running_workout(self, workout):
+        self.uploaded.append(workout.to_dict())
+        return {"workoutId": 222}
+
     def schedule_workout(self, workout_id, date):
         self.scheduled.append((workout_id, date))
 
@@ -53,7 +57,7 @@ def test_lists_tools():
             return {t.name for t in (await c.list_tools()).tools}
 
     names = anyio.run(go)
-    assert {"find_exercises", "create_strength_workout", "send_workout_to_watch"} <= names
+    assert {"find_exercises", "create_strength_workout", "send_workout_to_watch", "create_running_workout", "create_running_plan"} <= names
 
 
 def test_find_exercises():
@@ -142,3 +146,47 @@ def test_plan_checks_everything_before_uploading(fake):
     )
     assert r.is_error and "Thu" in text(r)
     assert fake.uploaded == []
+
+
+def test_create_running_workout(fake):
+    r = call(
+        "create_running_workout",
+        {
+            "name": "Intervals",
+            "date": "2026-12-08",
+            "warmup": {"minutes": 15, "hr_zone": 2},
+            "steps": [{"repeat": 5, "steps": [{"meters": 1000, "pace": "4:10-4:20"}, {"type": "recover", "minutes": 2}]}],
+            "cooldown": {},
+        },
+    )
+    assert not r.is_error, text(r)
+    out = json.loads(text(r))
+    assert out["workout_id"] == 222 and out["sent_to"] == "Forerunner 965"
+    assert fake.scheduled == [(222, "2026-12-08")] and fake.pushed == [(222, 999)]
+    w = fake.uploaded[0]
+    assert w["sportType"]["sportTypeKey"] == "running"
+    warm, rep, cool = w["workoutSegments"][0]["workoutSteps"]
+    assert warm["zoneNumber"] == 2 and rep["numberOfIterations"] == 5
+    assert cool["endCondition"]["conditionTypeKey"] == "lap.button"
+
+
+def test_bad_run_is_a_readable_error(fake):
+    r = call("create_running_workout", {"name": "Tempo", "steps": [{"km": 5, "pace": "quick"}]})
+    assert r.is_error and "Tempo" in text(r) and "4:30" in text(r)
+    assert fake.uploaded == []
+
+
+def test_running_plan(fake):
+    r = call(
+        "create_running_plan",
+        {
+            "runs": [
+                {"name": "Easy", "date": "2026-12-07", "steps": [{"minutes": 40, "hr_zone": 2}]},
+                {"name": "Long", "date": "2026-12-12", "steps": [{"km": 16, "pace": "5:40-6:00"}]},
+            ],
+            "send_to_watch": False,
+        },
+    )
+    assert not r.is_error, text(r)
+    assert fake.scheduled == [(222, "2026-12-07"), (222, "2026-12-12")]
+    assert len(fake.uploaded) == 2 and fake.pushed == []
