@@ -68,6 +68,11 @@ connector, paste the link, and leave OAuth empty. Keep the link private: it is
 the password to that person's workouts. Signing in again on `/connect` gives a
 new link and turns off the old one.
 
+**Staying awake.** `.github/workflows/keep-awake.yml` pings the app every 10
+minutes so it doesn't fall asleep. If your Render URL differs, set a repository
+variable `HEALTHCHECK_URL` (Settings > Secrets and variables > Actions >
+Variables) to `https://<your-app>.onrender.com/healthz`.
+
 ### Older setup: settings per person
 
 `MCP_SECRET_<NAME>` plus `GARMIN_TOKENS_<NAME>` (from
