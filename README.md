@@ -11,7 +11,8 @@ phone, for several people (each with their own Garmin account).
 | Tool | What it does |
 | --- | --- |
 | `find_exercises` | Search Garmin's ~1,500 strength exercises for exact names |
-| `create_strength_workout` | Build a workout, upload it, send it to your watch, optionally schedule it |
+| `create_strength_workout` | Build a workout (supersets, circuits, pyramids, warm-up and cool-down), upload it, send it to your watch, optionally schedule it |
+| `create_strength_plan` | Create several dated workouts at once, e.g. a whole week, and put them on your calendar |
 | `list_workouts` | Show your newest Garmin workouts |
 | `send_workout_to_watch` | Send an existing workout to the watch |
 | `schedule_workout` | Put a workout on your Garmin calendar |
@@ -71,6 +72,11 @@ link. Their password is only used to sign in and is never saved.
 connector, paste the link, and leave OAuth empty. Keep the link private: it is
 the password to that person's workouts. Signing in again on `/connect` gives a
 new link and turns off the old one.
+
+**Staying awake.** `.github/workflows/keep-awake.yml` pings the app every 10
+minutes so it doesn't fall asleep. If your Render URL differs, set a repository
+variable `HEALTHCHECK_URL` (Settings > Secrets and variables > Actions >
+Variables) to `https://<your-app>.onrender.com/healthz`.
 
 ### Older setup: settings per person
 
@@ -135,6 +141,25 @@ build_workout({
 
 Each exercise needs `sets` and exactly one of `reps` or `seconds`.
 `weight_kg`, `rest_seconds` (default 90) and `note` are optional.
+
+Richer workouts:
+
+```python
+build_workout({
+    "name": "Push day",
+    "warmup": {"seconds": 300, "note": "easy row, band pull-aparts"},
+    "exercises": [
+        # Pyramid / ramp-up: different reps or weight each set
+        {"exercise": "Barbell Bench Press", "reps_per_set": [10, 8, 6], "weight_kg_per_set": [50, 55, 60], "rest_seconds": 120},
+        # Superset (2 exercises) or circuit (3+): back to back, rest after each round
+        {"rounds": 3, "rest_seconds": 90, "exercises": [
+            {"exercise": "Pull-up", "reps": 8},
+            {"exercise": "Push-up", "reps": 15},
+        ]},
+    ],
+    "cooldown": {"note": "stretch"},  # no seconds: press lap when done
+})
+```
 
 ## Tests
 
