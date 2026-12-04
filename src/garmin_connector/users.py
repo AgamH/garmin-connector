@@ -96,6 +96,8 @@ class GarminClients:
             # Newest tokens win over the folder (wiped on restart) and the variable (stale).
             auth.save_tokens(tokenstore, saved)
 
+        if user and user.tokens and not saved and not auth.has_tokens(tokenstore):
+            check_token_line(name, user.tokens)
         if user and not saved and not user.tokens and not auth.has_tokens(tokenstore):
             raise RuntimeError(
                 f"No Garmin sign-in for '{name}'. Run `python scripts/login.py --print-tokens` "
@@ -105,3 +107,20 @@ class GarminClients:
         if self._store:
             keep_tokens_in_sync(api, self._store, name, saved)
         return api
+
+
+def check_token_line(name: str, tokens: str) -> None:
+    """Explain clearly when GARMIN_TOKENS_<NAME> isn't the line login.py printed."""
+    import json
+
+    hint = (
+        f"GARMIN_TOKENS_{name.upper()} isn't the Garmin sign-in line. Run "
+        "`python scripts/login.py --print-tokens` and paste the whole last line, "
+        'which starts with {"di_token":'
+    )
+    try:
+        data = json.loads(tokens)
+    except ValueError:
+        raise RuntimeError(hint) from None
+    if not isinstance(data, dict) or not data.get("di_token") or not data.get("di_refresh_token"):
+        raise RuntimeError(hint)
