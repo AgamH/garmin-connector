@@ -30,8 +30,9 @@ python scripts/login.py
 # 3. Upload the test workout, send it to your watch, and optionally put it on your calendar
 python scripts/push_test_workout.py --date 2026-12-06
 
-# Already uploaded one? Send it to the watch by its ID (the number in its Garmin Connect URL)
-python scripts/push_test_workout.py --send-only 12345
+# Already uploaded one? Send your newest workout, or pick one by its ID
+# (the number at the end of its Garmin Connect URL)
+python scripts/push_test_workout.py --send-only latest
 ```
 
 Sending goes to the watch that synced most recently, same as "Send to Device"

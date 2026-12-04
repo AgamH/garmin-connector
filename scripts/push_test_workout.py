@@ -3,7 +3,8 @@
     python scripts/push_test_workout.py --dry-run          # just print the JSON
     python scripts/push_test_workout.py                    # upload it and send it to your watch
     python scripts/push_test_workout.py --date 2026-12-06  # ...and put it on your calendar
-    python scripts/push_test_workout.py --send-only 12345  # send an already uploaded workout
+    python scripts/push_test_workout.py --send-only latest # send your newest workout
+    python scripts/push_test_workout.py --send-only 12345  # send a workout by its ID
 
 "Send to watch" is the same as pressing "Send to Device" in Garmin Connect: it
 goes to the watch that synced most recently. Sync the watch (or wait for it
@@ -32,13 +33,21 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="print the workout JSON and stop")
     parser.add_argument("--date", help="also schedule it on this date (YYYY-MM-DD)")
     parser.add_argument("--no-send", action="store_true", help="upload only, don't send to the watch")
-    parser.add_argument("--send-only", metavar="WORKOUT_ID", help="send an existing workout to the watch and stop")
+    parser.add_argument("--send-only", metavar="WORKOUT_ID", help="send an existing workout to the watch and stop ('latest' = your newest workout)")
     args = parser.parse_args()
 
     if args.send_only:
         from garmin_connector.auth import connect
 
-        send_to_watch(connect(), args.send_only)
+        api = connect()
+        workout_id = args.send_only
+        if workout_id.lower() == "latest":
+            newest = api.get_workouts(start=0, limit=1)
+            if not newest:
+                raise SystemExit("You don't have any workouts in Garmin Connect yet.")
+            workout_id = newest[0]["workoutId"]
+            print(f"Newest workout: {newest[0]['workoutName']} ({workout_id})")
+        send_to_watch(api, workout_id)
         return
 
     workout = build_workout(TEST_WORKOUT)
