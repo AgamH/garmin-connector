@@ -23,10 +23,14 @@ def test_load_users():
     assert user_for_secret(users, "nope") is None
 
 
-@pytest.mark.parametrize("env", [{"MCP_SECRET_X": "short"}, {"MCP_SECRET_X": A, "MCP_SECRET_Y": A}])
-def test_bad_secrets(env):
+def test_duplicate_secrets_are_refused():
     with pytest.raises(SystemExit):
-        load_users(env)
+        load_users({"MCP_SECRET_X": A, "MCP_SECRET_Y": A})
+
+
+def test_short_secret_skips_only_that_person():
+    users = load_users({"MCP_SECRET_AGAM": A, "MCP_SECRET_FRIEND": "placeholder"})
+    assert [u.name for u in users] == ["agam"]
 
 
 class Fake:

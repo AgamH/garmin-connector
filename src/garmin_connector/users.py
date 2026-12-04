@@ -50,9 +50,14 @@ def load_users(env: dict[str, str] | None = None) -> list[User]:
     if env.get("MCP_SECRET", "").strip():
         users.append(User(DEFAULT_USER, env["MCP_SECRET"].strip(), env.get("GARMIN_TOKENS"), base))
 
+    valid = []
     for u in users:
         if len(u.secret) < MIN_SECRET_LENGTH:
-            raise SystemExit(f"The secret for '{u.name}' must be at least {MIN_SECRET_LENGTH} characters.")
+            # Skip this person rather than taking the connector down for everyone.
+            print(f"WARNING: skipping '{u.name}': their secret must be at least {MIN_SECRET_LENGTH} characters.", flush=True)
+        else:
+            valid.append(u)
+    users = valid
     secrets = [u.secret for u in users]
     if len(set(secrets)) != len(secrets):
         raise SystemExit("Each person needs a different secret.")
