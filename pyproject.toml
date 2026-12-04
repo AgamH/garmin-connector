@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "garminconnect[workout]>=0.3.21,<0.4",
+    "mcp>=2.3,<3",
 ]
 
 [project.optional-dependencies]
@@ -20,3 +21,6 @@ packages = ["src/garmin_connector"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+
+[project.scripts]
+garmin-connector = "garmin_connector.server:main"

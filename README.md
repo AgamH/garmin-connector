@@ -2,8 +2,41 @@
 
 Let Claude create Garmin **strength workouts** and send them to your watch.
 
-Status: **step 1**, proving we can upload a strength workout to Garmin Connect.
-Later steps turn this into a Claude connector (MCP server).
+Status: **step 2**. The connector (an MCP server) works locally with Claude
+Desktop. Next: host it so it works from any Claude chat, including your phone.
+
+## What Claude can do with it
+
+| Tool | What it does |
+| --- | --- |
+| `find_exercises` | Search Garmin's ~1,500 strength exercises for exact names |
+| `create_strength_workout` | Build a workout, upload it, send it to your watch, optionally schedule it |
+| `list_workouts` | Show your newest Garmin workouts |
+| `send_workout_to_watch` | Send an existing workout to the watch |
+| `schedule_workout` | Put a workout on your Garmin calendar |
+| `delete_workout` | Delete a workout |
+| `today` | Today's date, for scheduling |
+
+## Use it in Claude Desktop (local test)
+
+1. Do the install and `python scripts/login.py` steps below.
+2. Open Claude Desktop > Settings > Developer > Edit Config, and add (Windows path shown, adjust to your folder):
+
+```json
+{
+  "mcpServers": {
+    "garmin": {
+      "command": "C:\\Users\\agam\\Documents\\garmin-connector\\garmin-connector\\.venv\\Scripts\\garmin-connector.exe"
+    }
+  }
+}
+```
+
+3. Restart Claude Desktop and ask something like *"Make me a 45 minute upper body
+   workout with dumbbells and send it to my watch."*
+
+`garmin-connector --http --port 8000` serves the same tools over HTTP; that's
+what the hosted version will use.
 
 ## How it talks to Garmin
 
