@@ -95,3 +95,50 @@ def test_garmin_failure_is_readable(fake, monkeypatch):
     monkeypatch.setattr(fake, "push_workout_to_device", boom)
     r = call("send_workout_to_watch", {"workout_id": 5})
     assert r.is_error and "device offline" in text(r)
+
+
+def test_create_with_superset_warmup_and_pyramid(fake):
+    r = call(
+        "create_strength_workout",
+        {
+            "name": "Upper",
+            "warmup": {"seconds": 300, "note": "rower"},
+            "exercises": [
+                {"exercise": "Barbell Bench Press", "reps_per_set": [10, 8, 6], "weight_kg_per_set": [50, 55, 60]},
+                {"rounds": 3, "exercises": [{"exercise": "Pull-up", "reps": 8}, {"exercise": "Push-up", "reps": 15}]},
+            ],
+            "send_to_watch": False,
+        },
+    )
+    assert not r.is_error, text(r)
+    steps = fake.uploaded[0]["workoutSegments"][0]["workoutSteps"]
+    assert steps[0]["stepType"]["stepTypeKey"] == "warmup"
+    assert steps[-1]["type"] == "RepeatGroupDTO" and steps[-1]["numberOfIterations"] == 3
+    assert fake.pushed == []
+
+
+def test_plan_creates_and_schedules_each_day(fake):
+    day = {"exercises": [{"exercise": "Push-up", "sets": 3, "reps": 10}]}
+    r = call(
+        "create_strength_plan",
+        {"workouts": [{"name": "Mon", "date": "2026-12-07", **day}, {"name": "Thu", "date": "2026-12-10", **day}]},
+    )
+    assert not r.is_error, text(r)
+    out = json.loads(text(r))
+    assert [w["scheduled_for"] for w in out["workouts"]] == ["2026-12-07", "2026-12-10"]
+    assert fake.scheduled == [(111, "2026-12-07"), (111, "2026-12-10")]
+    assert len(fake.uploaded) == 2 and len(fake.pushed) == 2
+
+
+def test_plan_checks_everything_before_uploading(fake):
+    r = call(
+        "create_strength_plan",
+        {
+            "workouts": [
+                {"name": "Mon", "date": "2026-12-07", "exercises": [{"exercise": "Push-up", "sets": 3, "reps": 10}]},
+                {"name": "Thu", "date": "2026-12-10", "exercises": [{"exercise": "Bench Pres", "sets": 3, "reps": 10}]},
+            ]
+        },
+    )
+    assert r.is_error and "Thu" in text(r)
+    assert fake.uploaded == []
