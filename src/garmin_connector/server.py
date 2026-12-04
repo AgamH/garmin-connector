@@ -25,6 +25,7 @@ from garmin_connector.accounts import Accounts
 from garmin_connector.remote_store import UpstashStore
 from garmin_connector.web import build_signin_app
 from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
+from garmin_connector import history
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
 from mcp.server.mcpserver import Context, MCPServer
@@ -49,7 +50,12 @@ or `seconds` (for holds and carries). Options:
 - Supersets and circuits: an item with `rounds` and its own `exercises` list;
   the exercises run back to back, then `rest_seconds` before the next round.
 - `warmup` / `cooldown`: a step at the start or end, with `seconds` and a
-  `note`; leave out `seconds` to end it with the lap button."""
+  `note`; leave out `seconds` to end it with the lap button.
+
+Progression: before planning weights, call exercise_history to see what the
+user actually lifted recently (sets, reps, weights, estimated 1RM), then pick
+weights from that instead of guessing. list_strength_activities and
+get_strength_activity show past sessions."""
 
 mcp = MCPServer("Garmin Strength", instructions=INSTRUCTIONS)
 
@@ -272,6 +278,54 @@ def delete_workout(workout_id: int, ctx: Context | None = None) -> str:
     """Delete a workout from Garmin Connect. Only do this when the user asks."""
     garmin(ctx).delete_workout(workout_id)
     return "Deleted."
+
+
+@mcp.tool()
+@garmin_errors
+def list_strength_activities(
+    days: Annotated[int, Field(ge=1, le=730, description="How far back to look")] = 30,
+    limit: Annotated[int, Field(ge=1, le=100)] = 20,
+    ctx: Context | None = None,
+) -> list[dict[str, Any]]:
+    """List the user's recent strength activities recorded on the watch, newest first.
+
+    Each has the date, duration, total sets and reps, and a per-exercise
+    summary. Use get_strength_activity for set-by-set weights.
+    """
+    return [history.summarize_activity(a) for a in history.strength_activities(garmin(ctx), days, limit)]
+
+
+@mcp.tool()
+@garmin_errors
+def get_strength_activity(activity_id: int, ctx: Context | None = None) -> dict[str, Any]:
+    """Set-by-set detail of one strength activity: exercise, reps, weight (kg), and time.
+
+    Exercises are listed in the order done, with top weight, volume and best
+    estimated one-rep max for each.
+    """
+    api = garmin(ctx)
+    groups = history.parse_sets(api.get_activity_exercise_sets(activity_id))
+    if not groups:
+        raise ToolError("No exercise sets recorded for this activity (is it a strength activity?).")
+    return {"activity_id": activity_id, "exercises": groups}
+
+
+@mcp.tool()
+@garmin_errors
+def exercise_history(
+    exercise: Annotated[str | None, Field(description="Words to match in the exercise name, e.g. 'bench press'. Leave empty for every exercise.")] = None,
+    days: Annotated[int, Field(ge=1, le=365, description="How far back to look")] = 90,
+    max_activities: Annotated[int, Field(ge=1, le=40, description="Most recent strength activities to read")] = 15,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """What the user actually lifted, per exercise, across recent strength activities.
+
+    For each exercise: every session (oldest first) with its sets like
+    '8 x 60 kg', top weight, volume and estimated 1RM, plus the heaviest
+    weight, best estimated 1RM and how the estimate changed over the window.
+    Use it to choose next weights (progressive overload).
+    """
+    return history.exercise_history(garmin(ctx), exercise, days, max_activities)
 
 
 @mcp.tool()
