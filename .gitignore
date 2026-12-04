@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+# Garmin sign-in tokens: never commit
+.garminconnect/
+garmin_tokens*.json
+.env
