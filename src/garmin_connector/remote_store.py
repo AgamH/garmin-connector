@@ -46,6 +46,9 @@ class UpstashStore:
     def set(self, key: str, value: str) -> None:
         self._command("SET", key, value)
 
+    def delete(self, key: str) -> None:
+        self._command("DEL", key)
+
 
 def key_for(user: str) -> str:
     return f"garmin-connector:tokens:{user}"

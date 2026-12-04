@@ -12,13 +12,18 @@ from __future__ import annotations
 import argparse
 import functools
 import os
+import time
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+import anyio
+
+from garmin_connector.accounts import Accounts
 from garmin_connector.remote_store import UpstashStore
+from garmin_connector.web import build_signin_app
 from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
@@ -186,35 +191,69 @@ def today() -> str:
 
 
 class SecretPathRouter:
-    """Serve each person at /mcp/<their secret>, and nothing else.
+    """Serve each person at /mcp/<their secret>, plus the sign-in page.
 
     Rewrites the path to /mcp and records who is calling, so tools use that
-    person's Garmin account.
+    person's Garmin account. Everything else gets 404.
     """
 
-    def __init__(self, app, users):
+    def __init__(self, app, users, accounts=None, signin_app=None):
         self.app = app
         self.users = users
+        self.accounts = accounts
+        self.signin_app = signin_app
+        self._known: dict[str, tuple[float, str | None]] = {}
+
+    async def _web_account(self, secret: str) -> str | None:
+        hit = self._known.get(secret)
+        if hit and time.time() - hit[0] < 600:
+            return hit[1]
+        account = await anyio.to_thread.run_sync(self.accounts.lookup, secret)
+        if len(self._known) > 1000:
+            self._known.clear()
+        self._known[secret] = (time.time(), account)
+        return account
+
+    def forget_links(self) -> None:
+        self._known.clear()
+
+    async def _not_found(self, send):
+        await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"text/plain")]})
+        await send({"type": "http.response.body", "body": b"Not found"})
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] == "http" and scope["path"] == "/healthz":
-            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
-            await send({"type": "http.response.body", "body": b"ok"})
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
             return
-        if scope["type"] == "http":
-            parts = scope["path"].strip("/").split("/")
-            user = user_for_secret(self.users, parts[1]) if len(parts) == 2 and parts[0] == "mcp" else None
-            if user is None:
-                await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"text/plain")]})
-                await send({"type": "http.response.body", "body": b"Not found"})
-                return
-            scope = {**scope, "path": "/mcp", "raw_path": b"/mcp", "state": {**scope.get("state", {}), "garmin_user": user.name}}
+        path = scope["path"]
+        if path == "/healthz" or path == "/connect" or path.startswith("/connect/"):
+            if self.signin_app is not None:
+                await self.signin_app(scope, receive, send)
+            elif path == "/healthz":
+                await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+                await send({"type": "http.response.body", "body": b"ok"})
+            else:
+                await self._not_found(send)
+            return
+
+        parts = path.strip("/").split("/")
+        if len(parts) != 2 or parts[0] != "mcp" or not parts[1]:
+            await self._not_found(send)
+            return
+        user = user_for_secret(self.users, parts[1])
+        name = user.name if user else (await self._web_account(parts[1]) if self.accounts else None)
+        if name is None:
+            await self._not_found(send)
+            return
+        scope = {**scope, "path": "/mcp", "raw_path": b"/mcp", "state": {**scope.get("state", {}), "garmin_user": name}}
         await self.app(scope, receive, send)
 
 
-def build_http_app(users, public: bool):
-    """The HTTP app: one /mcp/<secret> URL per person (or plain /mcp locally with no users)."""
-    clients.__init__(users, UpstashStore.from_env())
+def build_http_app(users, public: bool, store=None, signup_code: str | None = None, flow=None):
+    """The HTTP app: /mcp/<secret> per person, and /connect for signing in."""
+    store = store if store is not None else UpstashStore.from_env()
+    signup_code = signup_code if signup_code is not None else os.getenv("SIGNUP_CODE", "").strip()
+    clients.__init__(users, store)
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
         # Stateless: every request stands alone, so the host can stop the
@@ -226,7 +265,18 @@ def build_http_app(users, public: bool):
         # localhost-only Host check would reject the real domain.
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False) if public else None,
     )
-    return SecretPathRouter(app, users) if users else app
+    accounts = Accounts(store) if store else None
+    if not users and not accounts:
+        return app
+
+    router = SecretPathRouter(app, users, accounts)
+    if accounts and signup_code:
+        def signed_in(account_id: str) -> None:
+            clients.forget(account_id)
+            router.forget_links()
+
+        router.signin_app = build_signin_app(accounts, signup_code, signed_in, flow)
+    return router
 
 
 def main() -> None:
@@ -240,8 +290,8 @@ def main() -> None:
 
         local = args.host in ("127.0.0.1", "localhost", "::1")
         users = load_users()
-        if not users and not local:
-            raise SystemExit("Set MCP_SECRET_<NAME> for each person before serving on a public address.")
+        if not users and not local and not UpstashStore.from_env():
+            raise SystemExit("Set up Upstash (for the sign-in page) or MCP_SECRET_<NAME> before serving publicly.")
         app = build_http_app(users, public=not local)
         # access_log=False: request logs would print the secret URL.
         uvicorn.run(app, host=args.host, port=args.port, access_log=False)

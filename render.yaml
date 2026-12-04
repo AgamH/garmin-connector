@@ -16,12 +16,6 @@ services:
         sync: false
       - key: UPSTASH_REDIS_REST_TOKEN
         sync: false
-      # One pair per person. The name after MCP_SECRET_ / GARMIN_TOKENS_ must match.
-      - key: MCP_SECRET_AGAM
-        sync: false
-      - key: GARMIN_TOKENS_AGAM
-        sync: false
-      - key: MCP_SECRET_FRIEND
-        sync: false
-      - key: GARMIN_TOKENS_FRIEND
+      # Invite code people enter on the /connect sign-in page.
+      - key: SIGNUP_CODE
         sync: false

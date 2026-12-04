@@ -86,12 +86,23 @@ class GarminClients:
                 self._clients[name] = self._connect(name)
             return self._clients[name]
 
+    def forget(self, name: str) -> None:
+        """Drop a cached client, e.g. after that person signs in again."""
+        with self._lock:
+            self._clients.pop(name, None)
+
     def _connect(self, name: str):
         user = self._users.get(name)
-        tokenstore = user.tokenstore if user else auth.DEFAULT_TOKENSTORE
-        inline = (user.tokens or "") if user else None
+        web = name.startswith("web-")
+        if web:
+            tokenstore, inline = auth.DEFAULT_TOKENSTORE / name, ""
+        else:
+            tokenstore = user.tokenstore if user else auth.DEFAULT_TOKENSTORE
+            inline = (user.tokens or "") if user else None
 
         saved = self._store.get(key_for(name)) if self._store else None
+        if web and not saved:
+            raise RuntimeError("Your Garmin sign-in is missing. Sign in again on the connector's /connect page.")
         if saved:
             # Newest tokens win over the folder (wiped on restart) and the variable (stale).
             auth.save_tokens(tokenstore, saved)

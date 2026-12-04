@@ -41,51 +41,36 @@ what the hosted version will use.
 
 ## Host it for free (Render + Upstash, no card)
 
-One hosted app serves several people. Each person gets a private connector
-link and uses their own Garmin account. Free Render apps sleep after 15
-minutes idle, so the first request after a break takes about a minute.
+One hosted app serves several people. Each person signs in to Garmin on a web
+page and gets their own private connector link. Free Render apps sleep after
+15 minutes idle, so the first request after a break takes about a minute.
 
 **1. Upstash (keeps Garmin sign-ins between restarts).** Sign up at
 [console.upstash.com](https://console.upstash.com) (no card), create a Redis
 database, and copy its **REST URL** and **REST token**.
 
-**2. Each person signs in to Garmin once, on their own computer.** After the
-install steps below:
-
-```
-python scripts/login.py --print-tokens
-```
-
-The last line it prints is that person's Garmin sign-in. Treat it like a
-password: anyone with it can use that Garmin account.
-
-**3. Make a private link secret for each person:**
-
-```
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-**4. Render.** Sign up at [render.com](https://render.com) with GitHub (no
+**2. Render.** Sign up at [render.com](https://render.com) with GitHub (no
 card), then **New > Blueprint**, pick this repository, and fill in:
 
 | Setting | Value |
 | --- | --- |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | from step 1 |
-| `MCP_SECRET_AGAM` | Agam's secret from step 3 |
-| `GARMIN_TOKENS_AGAM` | Agam's line from step 2 |
-| `MCP_SECRET_FRIEND`, `GARMIN_TOKENS_FRIEND` | the same for your friend |
+| `SIGNUP_CODE` | an invite code you make up and give to people you want to let in |
 
-To add more people later, add another `MCP_SECRET_<NAME>` and
-`GARMIN_TOKENS_<NAME>` pair under the service's Environment settings.
+**3. Each person signs in.** Send them `https://<your-app>.onrender.com/connect`
+and the invite code. They enter the code and their Garmin email and password
+(and the two-step code if Garmin asks). The page shows their private connector
+link. Their password is only used to sign in and is never saved.
 
-**5. Add it to Claude.** Each person goes to Claude > Settings > Connectors >
-Add custom connector and enters their own link:
+**4. Add it to Claude.** Claude > Settings > Connectors > Add custom
+connector, paste the link, and leave OAuth empty. Keep the link private: it is
+the password to that person's workouts. Signing in again on `/connect` gives a
+new link and turns off the old one.
 
-```
-https://<your-app>.onrender.com/mcp/<their secret>
-```
+### Older setup: settings per person
 
-Keep the link private: it is the password to that person's workouts.
+`MCP_SECRET_<NAME>` plus `GARMIN_TOKENS_<NAME>` (from
+`python scripts/login.py --print-tokens`) still work, for people added by hand.
 
 ## How it talks to Garmin
 
