@@ -50,3 +50,99 @@ def test_build_workout_steps():
 def test_needs_exactly_one_of_reps_or_seconds(bad):
     with pytest.raises(ValueError):
         build_workout({"name": "x", "exercises": [bad]})
+
+
+def _steps(spec):
+    return build_workout({"name": "x", **spec}).to_dict()["workoutSegments"][0]["workoutSteps"]
+
+
+def _all_orders(steps):
+    for s in steps:
+        yield s["stepOrder"]
+        yield from _all_orders(s.get("workoutSteps") or [])
+
+
+def test_warmup_and_cooldown():
+    steps = _steps(
+        {
+            "warmup": {"seconds": 300, "note": "easy row"},
+            "cooldown": {"note": "stretch"},
+            "exercises": [{"exercise": "Push-up", "sets": 2, "reps": 10}],
+        }
+    )
+    warm, main, cool = steps
+    assert warm["stepType"]["stepTypeKey"] == "warmup" and warm["endConditionValue"] == 300
+    assert warm["description"] == "easy row"
+    assert cool["stepType"]["stepTypeKey"] == "cooldown"
+    assert cool["endCondition"]["conditionTypeKey"] == "lap.button"
+    assert main["numberOfIterations"] == 2
+    assert list(_all_orders(steps)) == list(range(1, 6))
+
+
+def test_per_set_weights_and_reps_are_spelled_out():
+    steps = _steps(
+        {"exercises": [{"exercise": "Barbell Back Squat", "reps_per_set": [8, 6, 4], "weight_kg_per_set": [60, 70, 80], "rest_seconds": 120}]}
+    )
+    work = [s for s in steps if s["stepType"]["stepTypeKey"] == "interval"]
+    rests = [s for s in steps if s["stepType"]["stepTypeKey"] == "rest"]
+    assert [s["endConditionValue"] for s in work] == [8, 6, 4]
+    assert [s["weightValue"] for s in work] == [60000, 70000, 80000]
+    assert len(rests) == 3 and all(r["endConditionValue"] == 120 for r in rests)
+    assert list(_all_orders(steps)) == list(range(1, 7))
+
+
+def test_ramp_weights_with_fixed_reps():
+    steps = _steps({"exercises": [{"exercise": "Barbell Bench Press", "sets": 3, "reps": 5, "weight_kg_per_set": [50, 55, 60]}]})
+    work = [s for s in steps if s["stepType"]["stepTypeKey"] == "interval"]
+    assert [(s["endConditionValue"], s["weightValue"]) for s in work] == [(5, 50000), (5, 55000), (5, 60000)]
+
+
+def test_per_set_length_must_match_sets():
+    with pytest.raises(ValueError, match="sets is 4"):
+        build_workout({"name": "x", "exercises": [{"exercise": "Push-up", "sets": 4, "reps_per_set": [10, 8]}]})
+
+
+def test_superset_is_one_repeat_group():
+    steps = _steps(
+        {
+            "exercises": [
+                {"exercise": "Barbell Bench Press", "sets": 3, "reps": 5},
+                {
+                    "rounds": 3,
+                    "rest_seconds": 60,
+                    "exercises": [
+                        {"exercise": "Pull-up", "reps": 8},
+                        {"exercise": "Push-up", "reps": 15, "rest_seconds": 10},
+                        {"exercise": "Plank", "seconds": 30, "weight_kg": 10},
+                    ],
+                },
+            ]
+        }
+    )
+    _, circuit = steps
+    assert circuit["type"] == "RepeatGroupDTO" and circuit["numberOfIterations"] == 3
+    kinds = [(s["stepType"]["stepTypeKey"], s["endConditionValue"]) for s in circuit["workoutSteps"]]
+    assert kinds == [("interval", 8), ("interval", 15), ("rest", 10), ("interval", 30), ("rest", 60)]
+    assert circuit["workoutSteps"][3]["weightValue"] == 10000
+    orders = list(_all_orders(steps))
+    assert orders == sorted(orders) and len(set(orders)) == len(orders)
+
+
+def test_circuit_needs_two_exercises():
+    with pytest.raises(ValueError, match="at least two"):
+        build_workout({"name": "x", "exercises": [{"rounds": 3, "exercises": [{"exercise": "Push-up", "reps": 5}]}]})
+
+
+def test_estimated_duration_counts_everything():
+    w = build_workout(
+        {
+            "name": "x",
+            "warmup": {"seconds": 300},
+            "exercises": [{"rounds": 2, "rest_seconds": 60, "exercises": [{"exercise": "Push-up", "reps": 10}, {"exercise": "Plank", "seconds": 30}]}],
+        }
+    )
+    assert w.estimatedDurationInSecs == 300 + 2 * (40 + 30 + 60)
+
+
+def test_resolve_ignores_spaces_and_hyphens():
+    assert resolve_exercise("Pull Up")["name"] == "Pull-up"

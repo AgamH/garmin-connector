@@ -38,11 +38,18 @@ Workflow:
 1. Pick exercises, then call find_exercises to get Garmin's exact names. Only
    names from Garmin's catalog work; the watch shows them with animations.
 2. Call create_strength_workout. By default it is sent to the watch right away.
-   Pass `date` to also put it on the Garmin calendar.
+   Pass `date` to also put it on the Garmin calendar. For several days at once
+   (e.g. a week of training), call create_strength_plan with one dated entry
+   per day.
 3. Tell the user to sync the watch (or wait for Bluetooth sync).
 
 Weights are in kilograms. Each exercise has `sets` and exactly one of `reps`
-or `seconds` (for holds and carries)."""
+or `seconds` (for holds and carries). Options:
+- Pyramids / ramp-up sets: `reps_per_set` and/or `weight_kg_per_set` lists.
+- Supersets and circuits: an item with `rounds` and its own `exercises` list;
+  the exercises run back to back, then `rest_seconds` before the next round.
+- `warmup` / `cooldown`: a step at the start or end, with `seconds` and a
+  `note`; leave out `seconds` to end it with the lap button."""
 
 mcp = MCPServer("Garmin Strength", instructions=INSTRUCTIONS)
 
@@ -77,12 +84,46 @@ def garmin_errors(fn):
 
 class Exercise(BaseModel):
     exercise: Annotated[str, Field(description="Exact Garmin exercise name from find_exercises, e.g. 'Barbell Bench Press'")]
-    sets: Annotated[int, Field(ge=1, le=20)]
-    reps: Annotated[int | None, Field(ge=1, le=200, description="Reps per set. Give this or `seconds`.")] = None
+    sets: Annotated[int | None, Field(ge=1, le=20, description="Number of sets. Can be left out when per-set lists are given.")] = None
+    reps: Annotated[int | None, Field(ge=1, le=200, description="Reps per set. Give this, `reps_per_set` or `seconds`.")] = None
     seconds: Annotated[float | None, Field(gt=0, le=3600, description="Seconds per set, for holds and carries. Give this or `reps`.")] = None
-    weight_kg: Annotated[float | None, Field(ge=0, description="Target weight in kg, if any")] = None
+    weight_kg: Annotated[float | None, Field(ge=0, description="Target weight in kg for every set, if any")] = None
+    reps_per_set: Annotated[list[Annotated[int, Field(ge=1, le=200)]] | None, Field(max_length=20, description="Different reps each set, e.g. [12, 10, 8, 6] for a pyramid")] = None
+    weight_kg_per_set: Annotated[list[Annotated[float, Field(ge=0)]] | None, Field(max_length=20, description="Different weight each set, e.g. [40, 50, 60, 60] to ramp up")] = None
     rest_seconds: Annotated[float, Field(ge=0, le=900, description="Rest after each set")] = 90
     note: Annotated[str | None, Field(description="Short cue shown on the watch, e.g. 'tempo 3-1-1'")] = None
+
+
+class CircuitExercise(BaseModel):
+    exercise: Annotated[str, Field(description="Exact Garmin exercise name from find_exercises")]
+    reps: Annotated[int | None, Field(ge=1, le=200, description="Reps. Give this or `seconds`.")] = None
+    seconds: Annotated[float | None, Field(gt=0, le=3600, description="Seconds, for holds and carries. Give this or `reps`.")] = None
+    weight_kg: Annotated[float | None, Field(ge=0)] = None
+    rest_seconds: Annotated[float, Field(ge=0, le=900, description="Rest after this exercise before the next one (0 = straight into it)")] = 0
+    note: str | None = None
+
+
+class Circuit(BaseModel):
+    """A superset (2 exercises) or circuit (3+), done back to back for several rounds."""
+
+    rounds: Annotated[int, Field(ge=1, le=20, description="How many times to go through the exercises")]
+    exercises: Annotated[list[CircuitExercise], Field(min_length=2, max_length=12)]
+    rest_seconds: Annotated[float, Field(ge=0, le=900, description="Rest after each round")] = 90
+    name: Annotated[str | None, Field(description="Optional label, e.g. 'Superset A'")] = None
+
+
+class Phase(BaseModel):
+    seconds: Annotated[float | None, Field(gt=0, le=3600, description="Length of the step. Leave out to end it with the watch's lap button.")] = None
+    note: Annotated[str | None, Field(description="What to do, e.g. '5 min easy row, band pull-aparts'")] = None
+
+
+class Workout(BaseModel):
+    name: str
+    date: Annotated[str, Field(description="Day to schedule it, YYYY-MM-DD")]
+    exercises: list[Exercise | Circuit]
+    description: str | None = None
+    warmup: Phase | None = None
+    cooldown: Phase | None = None
 
 
 def _send_to_watch(api, workout_id: int) -> str:
@@ -101,46 +142,96 @@ def find_exercises(query: str, limit: int = 15) -> list[dict[str, str]]:
     return [{"name": e["name"]} for e in _find(query, limit=limit)]
 
 
+def _build(spec: dict[str, Any]):
+    try:
+        return build_workout(spec)
+    except ExerciseNotFound as err:
+        raise ToolError(f"{spec.get('name')}: {err} Use find_exercises to look up the exact name.") from err
+    except ValueError as err:
+        raise ToolError(f"{spec.get('name')}: {err}") from err
+
+
+def _spec(name, exercises, description, warmup, cooldown) -> dict[str, Any]:
+    return {
+        "name": name,
+        "description": description,
+        "exercises": [e.model_dump() for e in exercises],
+        "warmup": warmup.model_dump() if warmup else None,
+        "cooldown": cooldown.model_dump() if cooldown else None,
+    }
+
+
+def _upload(api, workout) -> dict[str, Any]:
+    workout_id = api.upload_strength_workout(workout)["workoutId"]
+    return {
+        "name": workout.workoutName,
+        "workout_id": workout_id,
+        "url": f"https://connect.garmin.com/modern/workout/{workout_id}",
+        "estimated_minutes": round(workout.estimatedDurationInSecs / 60),
+    }
+
+
 @mcp.tool()
 @garmin_errors
 def create_strength_workout(
     name: str,
-    exercises: list[Exercise],
+    exercises: Annotated[list[Exercise | Circuit], Field(description="Exercises and supersets/circuits, in order")],
     description: str | None = None,
+    warmup: Annotated[Phase | None, Field(description="Optional warm-up step at the start")] = None,
+    cooldown: Annotated[Phase | None, Field(description="Optional cool-down step at the end")] = None,
     date: Annotated[str | None, Field(description="Also schedule on this date, YYYY-MM-DD")] = None,
     send_to_watch: bool = True,
     ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Create a strength workout in Garmin Connect, and by default send it to the watch.
 
-    Exercises run in the order given; each one is done for all its sets
-    before moving on.
+    Items run in the order given. A plain exercise is done for all its sets
+    before moving on; use `reps_per_set` / `weight_kg_per_set` for pyramids
+    and ramp-up sets. A superset or circuit (`rounds` + its own `exercises`)
+    goes through its exercises back to back, then rests, for each round.
     """
-    spec = {
-        "name": name,
-        "description": description,
-        "exercises": [e.model_dump() for e in exercises],
-    }
-    try:
-        workout = build_workout(spec)
-    except ExerciseNotFound as err:
-        raise ToolError(f"{err} Use find_exercises to look up the exact name.") from err
-    except ValueError as err:
-        raise ToolError(str(err)) from err
-
+    workout = _build(_spec(name, exercises, description, warmup, cooldown))
     api = garmin(ctx)
-    result = api.upload_strength_workout(workout)
-    workout_id = result["workoutId"]
-    out: dict[str, Any] = {
-        "workout_id": workout_id,
-        "url": f"https://connect.garmin.com/modern/workout/{workout_id}",
-        "estimated_minutes": round(workout.estimatedDurationInSecs / 60),
-    }
+    out = _upload(api, workout)
+    out.pop("name")
+    workout_id = out["workout_id"]
     if date:
         api.schedule_workout(workout_id, date)
         out["scheduled_for"] = date
     if send_to_watch:
         out["sent_to"] = _send_to_watch(api, workout_id)
+    return out
+
+
+@mcp.tool()
+@garmin_errors
+def create_strength_plan(
+    workouts: Annotated[list[Workout], Field(min_length=1, max_length=14, description="One entry per training day")],
+    send_to_watch: bool = True,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Create several strength workouts at once, e.g. a whole week, each on its own date.
+
+    Each workout takes the same fields as create_strength_workout plus a
+    required `date`. All workouts are checked before anything is uploaded,
+    and each is put on the Garmin calendar (and by default sent to the watch).
+    """
+    built = [(w, _build(_spec(w.name, w.exercises, w.description, w.warmup, w.cooldown))) for w in workouts]
+    api = garmin(ctx)
+    created = []
+    try:
+        for w, workout in built:
+            item = _upload(api, workout)
+            created.append(item)
+            api.schedule_workout(item["workout_id"], w.date)
+            item["scheduled_for"] = w.date
+    except Exception as err:  # noqa: BLE001
+        done = ", ".join(f"{c['name']} ({c['workout_id']})" for c in created) or "none"
+        raise ToolError(f"Garmin error after creating {len(created)} of {len(built)} workouts (created: {done}): {type(err).__name__}: {err}") from err
+    out: dict[str, Any] = {"workouts": created}
+    if send_to_watch:
+        for item in created:
+            out["sent_to"] = _send_to_watch(api, item["workout_id"])
     return out
 
 
