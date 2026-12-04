@@ -1,0 +1,24 @@
+# Fly.io config. Change `app` to a unique name before `fly launch`.
+app = "garmin-connector-CHANGE-ME"
+primary_region = "ams"
+
+[env]
+  TZ = "Asia/Jerusalem"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # Sleep when idle and wake on the next request (a few seconds). Keeps usage
+  # far below the free plan's $5 monthly allowance.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"
+
+# Garmin sign-in tokens live here so refreshed tokens survive restarts.
+[mounts]
+  source = "garmin_data"
+  destination = "/data"
