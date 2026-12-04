@@ -57,6 +57,9 @@ def test_each_secret_uses_its_own_garmin_account():
             return r.content[0].text
 
     try:
+        import urllib.request
+
+        assert urllib.request.urlopen(f"http://127.0.0.1:{port}/healthz").read() == b"ok"
         assert "agam's workout" in anyio.run(names, A)
         assert "dana's workout" in anyio.run(names, B)
         with pytest.raises(Exception):

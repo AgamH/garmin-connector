@@ -73,6 +73,11 @@ def connect(
     return api
 
 
+def has_tokens(tokenstore: Path) -> bool:
+    """Whether the token folder holds saved Garmin tokens."""
+    return _has_tokens(tokenstore)
+
+
 def _has_tokens(tokenstore: Path) -> bool:
     try:
         return token_file_path(str(tokenstore)).is_file()
@@ -86,6 +91,11 @@ def _make_private_dir(path: Path) -> None:
         path.chmod(0o700)
     except OSError:
         pass
+
+
+def save_tokens(tokenstore: Path, tokens: str) -> None:
+    """Write tokens (JSON from `dumps`) into the token folder, replacing any there."""
+    _seed_tokens(tokenstore, tokens)
 
 
 def _seed_tokens(tokenstore: Path, inline: str) -> None:

@@ -18,6 +18,7 @@ from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
+from garmin_connector.remote_store import UpstashStore
 from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
@@ -196,6 +197,10 @@ class SecretPathRouter:
         self.users = users
 
     async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/healthz":
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+            await send({"type": "http.response.body", "body": b"ok"})
+            return
         if scope["type"] == "http":
             parts = scope["path"].strip("/").split("/")
             user = user_for_secret(self.users, parts[1]) if len(parts) == 2 and parts[0] == "mcp" else None
@@ -209,7 +214,7 @@ class SecretPathRouter:
 
 def build_http_app(users, public: bool):
     """The HTTP app: one /mcp/<secret> URL per person (or plain /mcp locally with no users)."""
-    clients.__init__(users)
+    clients.__init__(users, UpstashStore.from_env())
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
         # Stateless: every request stands alone, so the host can stop the

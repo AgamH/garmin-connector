@@ -2,8 +2,9 @@
 
 Let Claude create Garmin **strength workouts** and send them to your watch.
 
-Status: **step 2**. The connector (an MCP server) works locally with Claude
-Desktop. Next: host it so it works from any Claude chat, including your phone.
+Status: **step 3**. The connector works locally with Claude Desktop, and can be
+hosted for free on Render so it works from any Claude chat, including your
+phone, for several people (each with their own Garmin account).
 
 ## What Claude can do with it
 
@@ -37,6 +38,54 @@ Desktop. Next: host it so it works from any Claude chat, including your phone.
 
 `garmin-connector --http --port 8000` serves the same tools over HTTP; that's
 what the hosted version will use.
+
+## Host it for free (Render + Upstash, no card)
+
+One hosted app serves several people. Each person gets a private connector
+link and uses their own Garmin account. Free Render apps sleep after 15
+minutes idle, so the first request after a break takes about a minute.
+
+**1. Upstash (keeps Garmin sign-ins between restarts).** Sign up at
+[console.upstash.com](https://console.upstash.com) (no card), create a Redis
+database, and copy its **REST URL** and **REST token**.
+
+**2. Each person signs in to Garmin once, on their own computer.** After the
+install steps below:
+
+```
+python scripts/login.py --print-tokens
+```
+
+The last line it prints is that person's Garmin sign-in. Treat it like a
+password: anyone with it can use that Garmin account.
+
+**3. Make a private link secret for each person:**
+
+```
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+**4. Render.** Sign up at [render.com](https://render.com) with GitHub (no
+card), then **New > Blueprint**, pick this repository, and fill in:
+
+| Setting | Value |
+| --- | --- |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | from step 1 |
+| `MCP_SECRET_AGAM` | Agam's secret from step 3 |
+| `GARMIN_TOKENS_AGAM` | Agam's line from step 2 |
+| `MCP_SECRET_FRIEND`, `GARMIN_TOKENS_FRIEND` | the same for your friend |
+
+To add more people later, add another `MCP_SECRET_<NAME>` and
+`GARMIN_TOKENS_<NAME>` pair under the service's Environment settings.
+
+**5. Add it to Claude.** Each person goes to Claude > Settings > Connectors >
+Add custom connector and enters their own link:
+
+```
+https://<your-app>.onrender.com/mcp/<their secret>
+```
+
+Keep the link private: it is the password to that person's workouts.
 
 ## How it talks to Garmin
 

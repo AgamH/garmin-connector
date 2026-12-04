@@ -1,0 +1,27 @@
+# Render Blueprint: New > Blueprint in the Render dashboard, pick this repo.
+# Render asks for each `sync: false` value when you create it.
+services:
+  - type: web
+    name: garmin-connector
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: TZ
+        value: Asia/Jerusalem
+      # Where Garmin sign-ins are kept between restarts (free Upstash Redis).
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
+      # One pair per person. The name after MCP_SECRET_ / GARMIN_TOKENS_ must match.
+      - key: MCP_SECRET_AGAM
+        sync: false
+      - key: GARMIN_TOKENS_AGAM
+        sync: false
+      - key: MCP_SECRET_FRIEND
+        sync: false
+      - key: GARMIN_TOKENS_FRIEND
+        sync: false

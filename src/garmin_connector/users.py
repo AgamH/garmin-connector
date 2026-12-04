@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from garmin_connector import auth
+from garmin_connector.remote_store import UpstashStore, keep_tokens_in_sync, key_for
 
 MIN_SECRET_LENGTH = 24
 DEFAULT_USER = "default"
@@ -68,17 +69,34 @@ def user_for_secret(users: list[User], secret: str) -> User | None:
 class GarminClients:
     """One signed-in Garmin client per person, created on first use."""
 
-    def __init__(self, users: list[User] | None = None):
+    def __init__(self, users: list[User] | None = None, store: UpstashStore | None = None):
         self._users = {u.name: u for u in (users or [])}
         self._clients: dict[str, object] = {}
         self._lock = threading.Lock()
+        self._store = store
 
     def get(self, name: str = DEFAULT_USER):
         with self._lock:
             if name not in self._clients:
-                user = self._users.get(name)
-                if user is None:
-                    self._clients[name] = auth.connect(interactive=False)
-                else:
-                    self._clients[name] = auth.connect(user.tokenstore, interactive=False, inline_tokens=user.tokens or "")
+                self._clients[name] = self._connect(name)
             return self._clients[name]
+
+    def _connect(self, name: str):
+        user = self._users.get(name)
+        tokenstore = user.tokenstore if user else auth.DEFAULT_TOKENSTORE
+        inline = (user.tokens or "") if user else None
+
+        saved = self._store.get(key_for(name)) if self._store else None
+        if saved:
+            # Newest tokens win over the folder (wiped on restart) and the variable (stale).
+            auth.save_tokens(tokenstore, saved)
+
+        if user and not saved and not user.tokens and not auth.has_tokens(tokenstore):
+            raise RuntimeError(
+                f"No Garmin sign-in for '{name}'. Run `python scripts/login.py --print-tokens` "
+                f"and set GARMIN_TOKENS_{name.upper()} on the host."
+            )
+        api = auth.connect(tokenstore, interactive=False, inline_tokens=inline)
+        if self._store:
+            keep_tokens_in_sync(api, self._store, name, saved)
+        return api
