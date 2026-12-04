@@ -2,23 +2,29 @@
 
 Run locally for Claude Desktop (stdio):      garmin-connector
 Run as a web server for a hosted connector:  garmin-connector --http --port 8000
+
+When hosted, each person has a secret connector URL, /mcp/<secret>, so the
+URL itself is the password (see users.py).
 """
 
 from __future__ import annotations
 
 import argparse
 import functools
-import threading
-from datetime import date
+import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
-from garmin_connector.auth import connect
+from garmin_connector.remote_store import UpstashStore
+from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 
 INSTRUCTIONS = """\
 Create Garmin strength workouts and send them to the user's watch.
@@ -35,17 +41,18 @@ or `seconds` (for holds and carries)."""
 
 mcp = MCPServer("Garmin Strength", instructions=INSTRUCTIONS)
 
-_api = None
-_api_lock = threading.Lock()
+clients = GarminClients()
 
 
-def garmin():
-    """Signed-in Garmin client, created on first use."""
-    global _api
-    with _api_lock:
-        if _api is None:
-            _api = connect(interactive=False)
-        return _api
+def garmin(ctx: Context | None = None):
+    """Signed-in Garmin client for whoever is calling."""
+    return clients.get(current_user(ctx))
+
+
+def current_user(ctx: Context | None) -> str:
+    request = getattr(getattr(ctx, "request_context", None), "request", None) if ctx else None
+    state = getattr(request, "scope", {}).get("state", {}) if request is not None else {}
+    return state.get("garmin_user", DEFAULT_USER)
 
 
 def garmin_errors(fn):
@@ -97,6 +104,7 @@ def create_strength_workout(
     description: str | None = None,
     date: Annotated[str | None, Field(description="Also schedule on this date, YYYY-MM-DD")] = None,
     send_to_watch: bool = True,
+    ctx: Context | None = None,
 ) -> dict[str, Any]:
     """Create a strength workout in Garmin Connect, and by default send it to the watch.
 
@@ -115,7 +123,7 @@ def create_strength_workout(
     except ValueError as err:
         raise ToolError(str(err)) from err
 
-    api = garmin()
+    api = garmin(ctx)
     result = api.upload_strength_workout(workout)
     workout_id = result["workoutId"]
     out: dict[str, Any] = {
@@ -133,9 +141,9 @@ def create_strength_workout(
 
 @mcp.tool()
 @garmin_errors
-def list_workouts(limit: int = 20) -> list[dict[str, Any]]:
+def list_workouts(limit: int = 20, ctx: Context | None = None) -> list[dict[str, Any]]:
     """List the newest workouts in the user's Garmin Connect library."""
-    workouts = garmin().get_workouts(start=0, limit=limit) or []
+    workouts = garmin(ctx).get_workouts(start=0, limit=limit) or []
     return [
         {
             "workout_id": w.get("workoutId"),
@@ -149,41 +157,94 @@ def list_workouts(limit: int = 20) -> list[dict[str, Any]]:
 
 @mcp.tool()
 @garmin_errors
-def send_workout_to_watch(workout_id: int) -> str:
+def send_workout_to_watch(workout_id: int, ctx: Context | None = None) -> str:
     """Send an existing workout to the user's watch (the one that synced last)."""
-    return f"Sent to {_send_to_watch(garmin(), workout_id)}."
+    return f"Sent to {_send_to_watch(garmin(ctx), workout_id)}."
 
 
 @mcp.tool()
 @garmin_errors
-def schedule_workout(workout_id: int, date: Annotated[str, Field(description="YYYY-MM-DD")]) -> str:
+def schedule_workout(workout_id: int, date: Annotated[str, Field(description="YYYY-MM-DD")], ctx: Context | None = None) -> str:
     """Put an existing workout on the Garmin calendar."""
-    garmin().schedule_workout(workout_id, date)
+    garmin(ctx).schedule_workout(workout_id, date)
     return f"Scheduled for {date}."
 
 
 @mcp.tool()
 @garmin_errors
-def delete_workout(workout_id: int) -> str:
+def delete_workout(workout_id: int, ctx: Context | None = None) -> str:
     """Delete a workout from Garmin Connect. Only do this when the user asks."""
-    garmin().delete_workout(workout_id)
+    garmin(ctx).delete_workout(workout_id)
     return "Deleted."
 
 
 @mcp.tool()
 def today() -> str:
-    """Today's date (YYYY-MM-DD) on the server, for scheduling."""
-    return date.today().isoformat()
+    """Today's date (YYYY-MM-DD) in the user's time zone, for scheduling."""
+    tz = os.getenv("TZ")
+    return datetime.now(ZoneInfo(tz) if tz else None).date().isoformat()
+
+
+class SecretPathRouter:
+    """Serve each person at /mcp/<their secret>, and nothing else.
+
+    Rewrites the path to /mcp and records who is calling, so tools use that
+    person's Garmin account.
+    """
+
+    def __init__(self, app, users):
+        self.app = app
+        self.users = users
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"] == "/healthz":
+            await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"text/plain")]})
+            await send({"type": "http.response.body", "body": b"ok"})
+            return
+        if scope["type"] == "http":
+            parts = scope["path"].strip("/").split("/")
+            user = user_for_secret(self.users, parts[1]) if len(parts) == 2 and parts[0] == "mcp" else None
+            if user is None:
+                await send({"type": "http.response.start", "status": 404, "headers": [(b"content-type", b"text/plain")]})
+                await send({"type": "http.response.body", "body": b"Not found"})
+                return
+            scope = {**scope, "path": "/mcp", "raw_path": b"/mcp", "state": {**scope.get("state", {}), "garmin_user": user.name}}
+        await self.app(scope, receive, send)
+
+
+def build_http_app(users, public: bool):
+    """The HTTP app: one /mcp/<secret> URL per person (or plain /mcp locally with no users)."""
+    clients.__init__(users, UpstashStore.from_env())
+    app = mcp.streamable_http_app(
+        streamable_http_path="/mcp",
+        # Stateless: every request stands alone, so the host can stop the
+        # machine when idle and start it again on the next request.
+        stateless_http=True,
+        json_response=True,
+        host="0.0.0.0" if public else "127.0.0.1",
+        # Behind a public host the secret path is the protection; the
+        # localhost-only Host check would reject the real domain.
+        transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=False) if public else None,
+    )
+    return SecretPathRouter(app, users) if users else app
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Garmin strength workouts connector for Claude")
     parser.add_argument("--http", action="store_true", help="serve over HTTP instead of stdio")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
     args = parser.parse_args()
     if args.http:
-        mcp.run("streamable-http", host=args.host, port=args.port)
+        import uvicorn
+
+        local = args.host in ("127.0.0.1", "localhost", "::1")
+        users = load_users()
+        if not users and not local:
+            raise SystemExit("Set MCP_SECRET_<NAME> for each person before serving on a public address.")
+        app = build_http_app(users, public=not local)
+        # access_log=False: request logs would print the secret URL.
+        uvicorn.run(app, host=args.host, port=args.port, access_log=False)
     else:
         mcp.run()
 

@@ -31,7 +31,7 @@ class FakeGarmin:
 @pytest.fixture
 def fake(monkeypatch):
     f = FakeGarmin()
-    monkeypatch.setattr(server, "_api", f)
+    monkeypatch.setattr(server.clients, "_clients", {"default": f})
     return f
 
 
