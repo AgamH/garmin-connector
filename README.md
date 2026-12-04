@@ -17,6 +17,11 @@ phone, for several people (each with their own Garmin account).
 | `schedule_workout` | Put a workout on your Garmin calendar |
 | `delete_workout` | Delete a workout |
 | `today` | Today's date, for scheduling |
+| `list_strength_activities` | Your recent strength sessions recorded on the watch |
+| `get_strength_activity` | Set-by-set reps and weights for one session |
+| `exercise_history` | Per exercise: what you lifted each session, heaviest weight, estimated 1RM and its trend, so Claude can pick next weights |
+
+Ask things like "look at my last month of bench press and build Monday's push day with a small weight increase".
 
 ## Use it in Claude Desktop (local test)
 
