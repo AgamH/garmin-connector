@@ -17,6 +17,10 @@ from typing import Any
 from garminconnect import exercises as catalog
 
 STRENGTH_TYPE = "strength_training"
+# Garmin files strength training under "fitness_equipment" and rejects a
+# sub-type in the activityType filter (400), so ask for the parent and keep
+# only strength activities ourselves.
+PARENT_TYPE = "fitness_equipment"
 
 # (category, exercise) -> display name, e.g. ("BENCH_PRESS", "BARBELL_BENCH_PRESS") -> "Barbell Bench Press"
 _NAMES: dict[tuple[str, str], str] = {}
@@ -129,7 +133,7 @@ def strength_activities(api, days: int, limit: int, today: date | None = None) -
     """Raw Garmin strength activities from the last `days` days, newest first."""
     today = today or date.today()
     start = (today - timedelta(days=days)).isoformat()
-    acts = api.get_activities_by_date(start, today.isoformat(), STRENGTH_TYPE) or []
+    acts = api.get_activities_by_date(start, today.isoformat(), PARENT_TYPE) or []
     acts = [a for a in acts if ((a.get("activityType") or {}).get("typeKey") or STRENGTH_TYPE) == STRENGTH_TYPE]
     acts.sort(key=lambda a: a.get("startTimeLocal") or "", reverse=True)
     return acts[:limit]
