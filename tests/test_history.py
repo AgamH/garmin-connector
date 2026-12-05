@@ -38,6 +38,7 @@ ACTIVITIES = [
      "summarizedExerciseSets": [{"category": "BENCH_PRESS", "subCategory": "BARBELL_BENCH_PRESS", "reps": 6, "volume": 390000.0, "sets": 1}]},
     {"activityId": 1, "activityName": "Strength", "startTimeLocal": "2026-11-28 18:00:00", "duration": 2400.0,
      "totalSets": 3, "totalReps": 16, "activityType": {"typeKey": "strength_training"}},
+    {"activityId": 8, "activityName": "Elliptical", "startTimeLocal": "2026-12-02 07:00:00", "activityType": {"typeKey": "elliptical"}},
     {"activityId": 9, "activityName": "Run", "startTimeLocal": "2026-12-01 07:00:00", "activityType": {"typeKey": "running"}},
 ]
 
@@ -79,8 +80,8 @@ def test_parse_sets_groups_and_skips_rest():
 def test_exercise_history_tracks_progress_oldest_first():
     api = FakeGarmin()
     out = history.exercise_history(api, "bench", days=30, max_activities=10, today=date(2026, 12, 4))
-    assert api.asked == [("2026-11-04", "2026-12-04", "strength_training")]
-    assert out["activities_checked"] == 2  # the run is ignored
+    assert api.asked == [("2026-11-04", "2026-12-04", "fitness_equipment")]
+    assert out["activities_checked"] == 2  # the run and elliptical are ignored
     [bench] = out["exercises"]
     assert [s["date"] for s in bench["sessions"]] == ["2026-11-28", "2026-12-03"]
     assert bench["sessions"][1]["sets"] == ["6 x 65 kg"]
