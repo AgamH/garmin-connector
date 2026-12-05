@@ -13,7 +13,8 @@ import argparse
 import functools
 import os
 import time
-from datetime import date, datetime
+import datetime as dt
+from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Annotated, Any, Literal
 
@@ -465,7 +466,7 @@ def exercise_history(
     return history.exercise_history(garmin(ctx), exercise, days, max_activities)
 
 
-def _today() -> date:
+def _today() -> dt.date:
     tz = os.getenv("TZ")
     return datetime.now(ZoneInfo(tz) if tz else None).date()
 
@@ -513,9 +514,9 @@ def sleep_trend(
     return sleep.sleep_trend(garmin(ctx), nights, end)
 
 
-def _check_date(text: str) -> date:
+def _check_date(text: str) -> dt.date:
     try:
-        return date.fromisoformat(text)
+        return dt.date.fromisoformat(text)
     except ValueError:
         raise ToolError(f"Date must be YYYY-MM-DD, got {text!r}.") from None
 
