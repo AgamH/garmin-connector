@@ -1,4 +1,4 @@
-"""The Claude connector: an MCP server with tools for Garmin strength and running workouts.
+"""The Claude connector ("Garmin Connector"): an MCP server for Garmin workouts and sleep.
 
 Run locally for Claude Desktop (stdio):      garmin-connector
 Run as a web server for a hosted connector:  garmin-connector --http --port 8000
@@ -13,6 +13,7 @@ import argparse
 import functools
 import os
 import time
+import datetime as dt
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from typing import Annotated, Any, Literal
@@ -25,7 +26,7 @@ from garmin_connector.accounts import Accounts
 from garmin_connector.remote_store import UpstashStore
 from garmin_connector.web import build_signin_app
 from garmin_connector.users import DEFAULT_USER, GarminClients, load_users, user_for_secret
-from garmin_connector import history
+from garmin_connector import history, sleep
 from garmin_connector.running import build_running_workout
 from garmin_connector.strength import ExerciseNotFound, build_workout, find_exercises as _find
 
@@ -34,7 +35,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 
 INSTRUCTIONS = """\
-Create Garmin strength and running workouts and send them to the user's watch.
+Create Garmin strength and running workouts and send them to the user's watch,
+and read the user's sleep and recovery to comment on it and adjust training.
 
 Strength workflow:
 1. Pick exercises, then call find_exercises to get Garmin's exact names. Only
@@ -66,9 +68,18 @@ unless pace_unit is "mi"), `hr_zone` (1-5, the user's Garmin zones) or
 `hr_bpm` ("150-160"). `type` is run (default), recover, rest or other. For
 intervals use an item with `repeat` and its own `steps`, e.g. 6 x (800 m at
 3:50-4:00, 90 s recover). Don't guess paces: ask the user for a recent race
-time or easy pace if you don't know it, or use heart-rate zones."""
+time or easy pace if you don't know it, or use heart-rate zones.
 
-mcp = MCPServer("Garmin Workouts", instructions=INSTRUCTIONS)
+Sleep and recovery: sleep_report gives last night (or any night) in detail:
+sleep score, duration, stages, bed/wake time, overnight HRV and HRV status,
+resting heart rate, body battery and Garmin's morning training readiness.
+sleep_trend shows up to 14 nights with averages. Garmin files a night under
+the date the user woke up. Before planning a hard session for today, check
+sleep_report: after a poor night, low readiness or HRV below its balanced
+range, suggest lighter weights, fewer sets or an easy run instead, and say
+why. Don't diagnose; these are wellness numbers, not medical ones."""
+
+mcp = MCPServer("Garmin Connector", instructions=INSTRUCTIONS)
 
 clients = GarminClients()
 
@@ -455,11 +466,59 @@ def exercise_history(
     return history.exercise_history(garmin(ctx), exercise, days, max_activities)
 
 
+def _today() -> dt.date:
+    tz = os.getenv("TZ")
+    return datetime.now(ZoneInfo(tz) if tz else None).date()
+
+
 @mcp.tool()
 def today() -> str:
     """Today's date (YYYY-MM-DD) in the user's time zone, for scheduling."""
-    tz = os.getenv("TZ")
-    return datetime.now(ZoneInfo(tz) if tz else None).date().isoformat()
+    return _today().isoformat()
+
+
+@mcp.tool()
+@garmin_errors
+def sleep_report(
+    date: Annotated[str | None, Field(description="The morning the user woke up, YYYY-MM-DD. Leave empty for last night.")] = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """How the user slept on one night, and how recovered they are that day.
+
+    Sleep score and rating, duration, deep/light/REM/awake minutes, bed and
+    wake time, Garmin's feedback, resting heart rate, overnight HRV and HRV
+    status, body battery gained overnight and at wake-up, and the morning
+    training readiness score. Use it to comment on sleep and to decide how
+    hard today's workout should be.
+    """
+    day = date or _today().isoformat()
+    _check_date(day)
+    return sleep.sleep_report(garmin(ctx), day)
+
+
+@mcp.tool()
+@garmin_errors
+def sleep_trend(
+    nights: Annotated[int, Field(ge=2, le=14, description="How many recent nights")] = 7,
+    end_date: Annotated[str | None, Field(description="Last morning to include, YYYY-MM-DD. Leave empty for today.")] = None,
+    ctx: Context | None = None,
+) -> dict[str, Any]:
+    """Sleep over the last several nights: one line per night plus averages.
+
+    Each night has score, duration, deep and REM minutes, bed and wake time,
+    resting heart rate, overnight HRV and body battery gained. The summary has
+    averages and whether the score is trending up or down. Use it to spot
+    sleep debt or a run of bad nights before planning a training week.
+    """
+    end = _check_date(end_date) if end_date else _today()
+    return sleep.sleep_trend(garmin(ctx), nights, end)
+
+
+def _check_date(text: str) -> dt.date:
+    try:
+        return dt.date.fromisoformat(text)
+    except ValueError:
+        raise ToolError(f"Date must be YYYY-MM-DD, got {text!r}.") from None
 
 
 class SecretPathRouter:
@@ -552,7 +611,7 @@ def build_http_app(users, public: bool, store=None, signup_code: str | None = No
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Garmin strength and running workouts connector for Claude")
+    parser = argparse.ArgumentParser(description="Garmin Connector for Claude: workouts and sleep")
     parser.add_argument("--http", action="store_true", help="serve over HTTP instead of stdio")
     parser.add_argument("--host", default=os.getenv("HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
