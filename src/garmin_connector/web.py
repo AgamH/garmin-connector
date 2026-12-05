@@ -125,8 +125,8 @@ def _success(name: str, link: str) -> HTMLResponse:
 <p>This is your private connector link. Treat it like a password.</p>
 <code>{html.escape(link)}</code>
 <ol><li>In Claude, open Settings &gt; Connectors &gt; Add custom connector.</li>
-<li>Paste the link and leave sign-in (OAuth) empty.</li>
-<li>Ask Claude for a strength workout.</li></ol>
+<li>Name it Garmin Connector, paste the link and leave sign-in (OAuth) empty.</li>
+<li>Ask Claude for a workout, or how you slept.</li></ol>
 <p>Signing in here again gives you a new link and turns off the old one.</p>""",
     )
 

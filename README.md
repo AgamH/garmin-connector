@@ -1,6 +1,7 @@
-# garmin-connector
+# Garmin Connector
 
-Let Claude create Garmin **strength and running workouts** and send them to your watch.
+Let Claude create Garmin **strength and running workouts**, send them to your
+watch, and read your **sleep and recovery** to comment on it and adjust training.
 
 Status: **step 3**. The connector works locally with Claude Desktop, and can be
 hosted for free on Render so it works from any Claude chat, including your
@@ -23,8 +24,10 @@ phone, for several people (each with their own Garmin account).
 | `list_strength_activities` | Your recent strength sessions recorded on the watch |
 | `get_strength_activity` | Set-by-set reps and weights for one session |
 | `exercise_history` | Per exercise: what you lifted each session, heaviest weight, estimated 1RM and its trend, so Claude can pick next weights |
+| `sleep_report` | One night in detail: sleep score, duration, deep/light/REM/awake, bed and wake time, resting HR, overnight HRV and HRV status, body battery, morning training readiness |
+| `sleep_trend` | Up to 14 nights, one line each, with averages and whether your sleep score is trending up or down |
 
-Ask things like "look at my last month of bench press and build Monday's push day with a small weight increase", or "put 6 x 800 m at 3:50-4:00 per km with 90 s jog recoveries on my watch for Tuesday, with a 15 minute warm-up".
+Ask things like "how did I sleep, and should I still do heavy squats today?", "look at my last month of bench press and build Monday's push day with a small weight increase", or "put 6 x 800 m at 3:50-4:00 per km with 90 s jog recoveries on my watch for Tuesday, with a 15 minute warm-up".
 
 ## Use it in Claude Desktop (local test)
 
@@ -71,9 +74,14 @@ and the invite code. They enter the code and their Garmin email and password
 link. Their password is only used to sign in and is never saved.
 
 **4. Add it to Claude.** Claude > Settings > Connectors > Add custom
-connector, paste the link, and leave OAuth empty. Keep the link private: it is
+connector, name it **Garmin Connector**, paste the link, and leave OAuth empty. Keep the link private: it is
 the password to that person's workouts. Signing in again on `/connect` gives a
 new link and turns off the old one.
+
+**Renaming it.** The name in Claude's connector list is the one you typed
+when adding it; the server can't change it. To rename an existing connector,
+open Claude > Settings > Connectors, remove it, and add it again with the same
+link, calling it **Garmin Connector**. The link stays valid.
 
 **Staying awake.** `.github/workflows/keep-awake.yml` pings the app every 10
 minutes so it doesn't fall asleep. If your Render URL differs, set a repository
