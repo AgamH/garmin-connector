@@ -285,8 +285,16 @@ class _Steps:
         entry = resolve_exercise(name)
         common = dict(exercise_name=entry["exercise"], weight_kg=weight_kg, description=note)
         if reps is not None:
-            return create_strength_exercise_step(entry["category"], self.next(), reps, **common)
-        return create_strength_timed_step(entry["category"], self.next(), seconds, **common)
+            step = create_strength_exercise_step(entry["category"], self.next(), reps, **common)
+        else:
+            step = create_strength_timed_step(entry["category"], self.next(), seconds, **common)
+        if weight_kg is not None:
+            # Workout steps take weightValue in kg (with the kilogram unit).
+            # garminconnect 0.3.21 multiplied by 1000 (grams, as in recorded
+            # activities), so the watch showed no usable weight. Set it here so
+            # the library version can't change it.
+            step.weightValue = float(weight_kg)
+        return step
 
     def rest(self, seconds: float) -> ExecutableStep:
         return create_strength_rest_step(seconds, self.next())
