@@ -5,7 +5,7 @@ description = "Let Claude create Garmin strength and running workouts and send t
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "garminconnect[workout]>=0.3.21,<0.4",
+    "garminconnect[workout]>=0.3.22,<0.4",
     "mcp>=2.3,<3",
     "tzdata",
 ]

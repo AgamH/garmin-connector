@@ -36,7 +36,8 @@ def test_build_workout_steps():
     ex, rest = bench["workoutSteps"]
     assert (ex["category"], ex["exerciseName"]) == ("BENCH_PRESS", "BARBELL_BENCH_PRESS")
     assert ex["endCondition"]["conditionTypeKey"] == "reps" and ex["endConditionValue"] == 8
-    assert ex["weightValue"] == 60000  # Garmin stores grams
+    assert ex["weightValue"] == 60  # workout steps take kg, not grams
+    assert ex["weightUnit"]["unitKey"] == "kilogram"
     assert rest["stepType"]["stepTypeKey"] == "rest" and rest["endConditionValue"] == 120
 
     assert plank["workoutSteps"][0]["endCondition"]["conditionTypeKey"] == "time"
@@ -86,7 +87,7 @@ def test_per_set_weights_and_reps_are_spelled_out():
     work = [s for s in steps if s["stepType"]["stepTypeKey"] == "interval"]
     rests = [s for s in steps if s["stepType"]["stepTypeKey"] == "rest"]
     assert [s["endConditionValue"] for s in work] == [8, 6, 4]
-    assert [s["weightValue"] for s in work] == [60000, 70000, 80000]
+    assert [s["weightValue"] for s in work] == [60, 70, 80]
     assert len(rests) == 3 and all(r["endConditionValue"] == 120 for r in rests)
     assert list(_all_orders(steps)) == list(range(1, 7))
 
@@ -94,7 +95,7 @@ def test_per_set_weights_and_reps_are_spelled_out():
 def test_ramp_weights_with_fixed_reps():
     steps = _steps({"exercises": [{"exercise": "Barbell Bench Press", "sets": 3, "reps": 5, "weight_kg_per_set": [50, 55, 60]}]})
     work = [s for s in steps if s["stepType"]["stepTypeKey"] == "interval"]
-    assert [(s["endConditionValue"], s["weightValue"]) for s in work] == [(5, 50000), (5, 55000), (5, 60000)]
+    assert [(s["endConditionValue"], s["weightValue"]) for s in work] == [(5, 50), (5, 55), (5, 60)]
 
 
 def test_per_set_length_must_match_sets():
@@ -123,7 +124,7 @@ def test_superset_is_one_repeat_group():
     assert circuit["type"] == "RepeatGroupDTO" and circuit["numberOfIterations"] == 3
     kinds = [(s["stepType"]["stepTypeKey"], s["endConditionValue"]) for s in circuit["workoutSteps"]]
     assert kinds == [("interval", 8), ("interval", 15), ("rest", 10), ("interval", 30), ("rest", 60)]
-    assert circuit["workoutSteps"][3]["weightValue"] == 10000
+    assert circuit["workoutSteps"][3]["weightValue"] == 10
     orders = list(_all_orders(steps))
     assert orders == sorted(orders) and len(set(orders)) == len(orders)
 
