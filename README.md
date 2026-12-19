@@ -83,10 +83,9 @@ when adding it; the server can't change it. To rename an existing connector,
 open Claude > Settings > Connectors, remove it, and add it again with the same
 link, calling it **Garmin Connector**. The link stays valid.
 
-**Staying awake.** `.github/workflows/keep-awake.yml` pings the app every 10
-minutes so it doesn't fall asleep. If your Render URL differs, set a repository
-variable `HEALTHCHECK_URL` (Settings > Secrets and variables > Actions >
-Variables) to `https://<your-app>.onrender.com/healthz`.
+**Cold starts.** Render's free plan puts the app to sleep after 15 minutes
+without traffic, so the first request after a quiet spell can take about a
+minute while it wakes up. Later requests are fast.
 
 ### Older setup: settings per person
 
